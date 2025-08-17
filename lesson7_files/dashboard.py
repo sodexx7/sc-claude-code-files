@@ -1,6 +1,8 @@
 """
-E-commerce Business Analytics Dashboard
-A professional Streamlit dashboard for business performance analysis
+Professional E-commerce Sales Dashboard
+
+A Streamlit dashboard for analyzing e-commerce sales performance with configurable
+date filtering and comprehensive business metrics visualization.
 """
 
 import streamlit as st
@@ -9,18 +11,17 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
-from datetime import datetime, timedelta
+from datetime import datetime, date
 import warnings
 
-# Import custom modules
-from data_loader import EcommerceDataLoader, load_and_process_data
-from business_metrics import BusinessMetricsCalculator
+from data_loader import EcommerceDataLoader
+from business_metrics import *
 
 warnings.filterwarnings('ignore')
 
 # Page configuration
 st.set_page_config(
-    page_title="E-commerce Analytics Dashboard",
+    page_title="E-commerce Sales Dashboard",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -29,502 +30,453 @@ st.set_page_config(
 # Custom CSS for professional styling
 st.markdown("""
 <style>
-    .main > div {
-        padding-top: 2rem;
-    }
-    
     .metric-card {
-        background: white;
+        background-color: #f8f9fa;
         padding: 1rem;
-        border-radius: 10px;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        border: 1px solid #e0e0e0;
-        height: 120px;
+        border-radius: 0.5rem;
+        border: 1px solid #e9ecef;
+        text-align: center;
+        height: 140px;
         display: flex;
         flex-direction: column;
         justify-content: center;
     }
-    
     .metric-value {
         font-size: 2rem;
         font-weight: bold;
-        margin: 0;
-        color: #1f1f1f;
+        color: #495057;
     }
-    
     .metric-label {
         font-size: 0.9rem;
-        color: #666;
-        margin: 0;
+        color: #6c757d;
         margin-bottom: 0.5rem;
     }
-    
-    .metric-trend {
-        font-size: 0.8rem;
-        margin: 0;
-    }
-    
     .trend-positive {
         color: #28a745;
+        font-weight: bold;
     }
-    
     .trend-negative {
         color: #dc3545;
+        font-weight: bold;
     }
-    
-    
     .bottom-card {
-        background: white;
+        background-color: #f8f9fa;
         padding: 1.5rem;
-        border-radius: 10px;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        border: 1px solid #e0e0e0;
-        height: 150px;
+        border-radius: 0.5rem;
+        border: 1px solid #e9ecef;
+        text-align: center;
+        height: 160px;
         display: flex;
         flex-direction: column;
         justify-content: center;
-        text-align: center;
-    }
-    
-    .stSelectbox > div > div > div {
-        background-color: white;
-    }
-    
-    .stars {
-        color: #ffc107;
-        font-size: 1.2rem;
     }
 </style>
 """, unsafe_allow_html=True)
 
-
 @st.cache_data
-def load_dashboard_data():
-    """Load and cache data for dashboard"""
-    try:
-        loader, processed_data = load_and_process_data('ecommerce_data/')
-        return loader, processed_data
-    except Exception as e:
-        st.error(f"Error loading data: {str(e)}")
-        return None, None
+def load_data():
+    """Load and cache all datasets"""
+    loader = EcommerceDataLoader()
+    return {
+        'sales_data': loader.get_sales_data(),
+        'orders': loader.load_orders(),
+        'products': loader.load_products(),
+        'customers': loader.load_customers(),
+        'reviews': loader.load_reviews()
+    }
 
-
-def format_currency(value):
-    """Format currency values with K/M suffixes"""
-    if abs(value) >= 1e6:
-        return f"${value/1e6:.1f}M"
-    elif abs(value) >= 1e3:
-        return f"${value/1e3:.0f}K"
+def format_number(value, format_type="currency"):
+    """Format numbers for display"""
+    if format_type == "currency":
+        if value >= 1000000:
+            return f"${value/1000000:.1f}M"
+        elif value >= 1000:
+            return f"${value/1000:.0f}K"
+        else:
+            return f"${value:.0f}"
+    elif format_type == "percentage":
+        return f"{value:.2f}%"
+    elif format_type == "number":
+        return f"{value:,.0f}"
     else:
-        return f"${value:.0f}"
+        return str(value)
 
-
-def format_trend(current, previous):
-    """Format trend indicators with arrows and colors"""
+def create_trend_indicator(current, previous):
+    """Create trend indicator with color and arrow"""
     if previous == 0:
-        return "N/A"
+        return "N/A", "black"
     
-    change_pct = ((current - previous) / previous) * 100
-    arrow = "↗" if change_pct > 0 else "↘"
-    color_class = "trend-positive" if change_pct > 0 else "trend-negative"
-    
-    return f'<span class="{color_class}">{arrow} {abs(change_pct):.2f}%</span>'
+    change = ((current - previous) / previous) * 100
+    if change > 0:
+        return f"↗ +{change:.2f}%", "#28a745"
+    elif change < 0:
+        return f"↘ {change:.2f}%", "#dc3545"
+    else:
+        return f"→ {change:.2f}%", "#6c757d"
 
-
-def create_revenue_trend_chart(current_data, previous_data, current_year, previous_year):
-    """Create revenue trend line chart"""
-    fig = go.Figure()
+def main():
+    # Load data
+    data = load_data()
+    sales_data = data['sales_data']
     
-    # Check if we have multiple months of data
-    current_months = current_data['purchase_month'].nunique()
+    # Header with title and date filter
+    col1, col2 = st.columns([3, 1])
     
-    if current_months > 1:
-        # Multiple months - show monthly trend
-        current_monthly = current_data.groupby('purchase_month')['price'].sum().reset_index()
-        fig.add_trace(go.Scatter(
-            x=current_monthly['purchase_month'],
+    with col1:
+        st.title("E-commerce Sales Dashboard")
+    
+    with col2:
+        # Get date range from data
+        min_date = sales_data['order_purchase_timestamp'].min().date()
+        max_date = sales_data['order_purchase_timestamp'].max().date()
+        
+        # Set default to 2023 year
+        default_start = date(2023, 1, 1)
+        default_end = date(2023, 12, 31)
+        
+        # Ensure defaults are within data range
+        if default_start < min_date:
+            default_start = min_date
+        if default_end > max_date:
+            default_end = max_date
+        
+        # Date range filter
+        date_range = st.date_input(
+            "Date Range Filter",
+            value=(default_start, default_end),
+            min_value=min_date,
+            max_value=max_date,
+            key="date_filter"
+        )
+        
+        # Convert to datetime for filtering
+        if len(date_range) == 2:
+            start_date, end_date = date_range
+            start_datetime = pd.to_datetime(start_date)
+            end_datetime = pd.to_datetime(end_date) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+        else:
+            start_datetime = pd.to_datetime(min_date)
+            end_datetime = pd.to_datetime(max_date)
+        
+        # For year comparison, use same date range from previous year
+        analysis_year = end_datetime.year
+        comparison_year = analysis_year - 1
+    
+    # Filter data based on date range selection
+    sales_filtered = sales_data[
+        (sales_data['order_purchase_timestamp'] >= start_datetime) & 
+        (sales_data['order_purchase_timestamp'] <= end_datetime)
+    ]
+    
+    # Create comparison period (same date range, previous year)
+    comp_start = start_datetime.replace(year=comparison_year)
+    comp_end = end_datetime.replace(year=comparison_year)
+    
+    sales_comparison_filtered = sales_data[
+        (sales_data['order_purchase_timestamp'] >= comp_start) & 
+        (sales_data['order_purchase_timestamp'] <= comp_end)
+    ]
+    
+    analysis_data = sales_filtered
+    comparison_data = sales_comparison_filtered
+    
+    # Calculate metrics using filtered data
+    current_revenue = analysis_data['price'].sum()
+    comparison_revenue = comparison_data['price'].sum()
+    revenue_growth = ((current_revenue - comparison_revenue) / comparison_revenue * 100) if comparison_revenue > 0 else 0
+    
+    current_orders = len(analysis_data.groupby('order_id'))
+    comparison_orders = len(comparison_data.groupby('order_id'))
+    order_growth = ((current_orders - comparison_orders) / comparison_orders * 100) if comparison_orders > 0 else 0
+    
+    current_aov = current_revenue / current_orders if current_orders > 0 else 0
+    comparison_aov = comparison_revenue / comparison_orders if comparison_orders > 0 else 0
+    aov_growth = ((current_aov - comparison_aov) / comparison_aov * 100) if comparison_aov > 0 else 0
+    
+    # Calculate monthly growth from filtered data
+    monthly_growth = analysis_data.groupby('month')['price'].sum().pct_change() * 100
+    
+    # KPI Cards Row
+    st.markdown("### Key Performance Indicators")
+    
+    kpi_col1, kpi_col2, kpi_col3, kpi_col4 = st.columns(4)
+    
+    with kpi_col1:
+        revenue_trend, revenue_color = create_trend_indicator(current_revenue, comparison_revenue)
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Total Revenue</div>
+            <div class="metric-value">{format_number(current_revenue)}</div>
+            <div style="color: {revenue_color}; font-size: 0.8rem;">{revenue_trend}</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with kpi_col2:
+        avg_monthly_growth = monthly_growth.mean() if not monthly_growth.empty else 0
+        growth_color = "#28a745" if avg_monthly_growth > 0 else "#dc3545"
+        growth_arrow = "↗" if avg_monthly_growth > 0 else "↘"
+        
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Monthly Growth</div>
+            <div class="metric-value">{avg_monthly_growth:.2f}%</div>
+            <div style="color: {growth_color}; font-size: 0.8rem;">{growth_arrow} Average</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with kpi_col3:
+        aov_trend, aov_color = create_trend_indicator(current_aov, comparison_aov)
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Average Order Value</div>
+            <div class="metric-value">{format_number(current_aov)}</div>
+            <div style="color: {aov_color}; font-size: 0.8rem;">{aov_trend}</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with kpi_col4:
+        orders_trend, orders_color = create_trend_indicator(current_orders, comparison_orders)
+        st.markdown(f"""
+        <div class="metric-card">
+            <div class="metric-label">Total Orders</div>
+            <div class="metric-value">{format_number(current_orders, 'number')}</div>
+            <div style="color: {orders_color}; font-size: 0.8rem;">{orders_trend}</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    # Charts Grid (2x2)
+    st.markdown("### Performance Analytics")
+    
+    chart_col1, chart_col2 = st.columns(2)
+    
+    with chart_col1:
+        # Revenue Trend Line Chart
+        st.subheader("Revenue Trend Comparison")
+        
+        # Prepare data for both years
+        current_monthly = analysis_data.groupby('month')['price'].sum().reset_index()
+        previous_monthly = comparison_data.groupby('month')['price'].sum().reset_index()
+        
+        fig_revenue = go.Figure()
+        
+        # Add current year line (solid)
+        fig_revenue.add_trace(go.Scatter(
+            x=current_monthly['month'],
             y=current_monthly['price'],
             mode='lines+markers',
-            name=f'{current_year}',
-            line=dict(color='#1f77b4', width=3),
+            name=f'{analysis_year}',
+            line=dict(color='#2E86C1', width=3),
             marker=dict(size=8)
         ))
         
-        # Previous period line (dashed)
-        if previous_data is not None and not previous_data.empty:
-            previous_monthly = previous_data.groupby('purchase_month')['price'].sum().reset_index()
-            fig.add_trace(go.Scatter(
-                x=previous_monthly['purchase_month'],
-                y=previous_monthly['price'],
-                mode='lines+markers',
-                name=f'{previous_year}',
-                line=dict(color='#ff7f0e', width=3, dash='dash'),
-                marker=dict(size=8)
-            ))
-        
-        fig.update_layout(
-            title="Monthly Revenue Trend",
-            xaxis_title="Month",
-            yaxis_title="Revenue"
-        )
-    else:
-        # Single month - show daily trend if available, otherwise show comparison bar
-        current_revenue = current_data['price'].sum()
-        previous_revenue = previous_data['price'].sum() if previous_data is not None and not previous_data.empty else 0
-        
-        fig.add_trace(go.Bar(
-            x=[f'{current_year}', f'{previous_year}'],
-            y=[current_revenue, previous_revenue],
-            marker=dict(color=['#1f77b4', '#ff7f0e']),
-            text=[format_currency(current_revenue), format_currency(previous_revenue)],
-            textposition='outside'
+        # Add previous year line (dashed)
+        fig_revenue.add_trace(go.Scatter(
+            x=previous_monthly['month'],
+            y=previous_monthly['price'],
+            mode='lines+markers',
+            name=f'{comparison_year}',
+            line=dict(color='#85C1E9', width=2, dash='dash'),
+            marker=dict(size=6)
         ))
         
-        fig.update_layout(
-            title="Revenue Comparison",
-            xaxis_title="Year",
-            yaxis_title="Revenue"
-        )
-    
-    fig.update_layout(
-        showlegend=True,
-        hovermode='x unified',
-        plot_bgcolor='white',
-        xaxis=dict(showgrid=True, gridcolor='#f0f0f0'),
-        yaxis=dict(showgrid=True, gridcolor='#f0f0f0', tickformat='$,.0f'),
-        height=350,
-        margin=dict(t=50, b=50, l=50, r=50)
-    )
-    
-    return fig
-
-
-def create_category_chart(sales_data):
-    """Create top 10 categories bar chart"""
-    if 'product_category_name' not in sales_data.columns:
-        return go.Figure().add_annotation(
-            text="Product category data not available",
-            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False
-        )
-    
-    category_revenue = sales_data.groupby('product_category_name')['price'].sum().sort_values(ascending=True).tail(10)
-    
-    fig = go.Figure(data=[
-        go.Bar(
-            y=category_revenue.index,
-            x=category_revenue.values,
-            orientation='h',
-            marker=dict(
-                color=category_revenue.values,
-                colorscale='Blues',
-                showscale=False
-            ),
-            text=[format_currency(x) for x in category_revenue.values],
-            textposition='outside',
-            hovertemplate='%{y}<br>Revenue: %{text}<extra></extra>'
-        )
-    ])
-    
-    fig.update_layout(
-        title="Top 10 Product Categories",
-        xaxis_title="Revenue",
-        yaxis_title="",
-        plot_bgcolor='white',
-        xaxis=dict(showgrid=True, gridcolor='#f0f0f0', tickformat='$,.0f'),
-        yaxis=dict(showgrid=False),
-        height=350,
-        margin=dict(t=50, b=50, l=150, r=50)
-    )
-    
-    return fig
-
-
-def create_state_map(sales_data):
-    """Create US choropleth map"""
-    if 'customer_state' not in sales_data.columns:
-        return go.Figure().add_annotation(
-            text="Geographic data not available",
-            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False
-        )
-    
-    state_revenue = sales_data.groupby('customer_state')['price'].sum().reset_index()
-    state_revenue.columns = ['state', 'revenue']
-    
-    fig = go.Figure(data=go.Choropleth(
-        locations=state_revenue['state'],
-        z=state_revenue['revenue'],
-        locationmode='USA-states',
-        colorscale='Blues',
-        showscale=True,
-        colorbar=dict(title="Revenue", tickformat='$,.0f')
-    ))
-    
-    fig.update_layout(
-        title="Revenue by State",
-        geo_scope='usa',
-        height=350,
-        margin=dict(t=50, b=50, l=50, r=50)
-    )
-    
-    return fig
-
-
-def create_satisfaction_delivery_chart(sales_data):
-    """Create satisfaction vs delivery time chart"""
-    if 'delivery_days' not in sales_data.columns or 'review_score' not in sales_data.columns:
-        return go.Figure().add_annotation(
-            text="Delivery or review data not available",
-            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False
-        )
-    
-    # Categorize delivery days
-    def categorize_delivery(days):
-        if pd.isna(days):
-            return 'Unknown'
-        elif days <= 3:
-            return '1-3 days'
-        elif days <= 7:
-            return '4-7 days'
-        else:
-            return '8+ days'
-    
-    sales_data['delivery_category'] = sales_data['delivery_days'].apply(categorize_delivery)
-    
-    # Calculate average review score by delivery category
-    delivery_satisfaction = sales_data.groupby('delivery_category')['review_score'].mean().reset_index()
-    delivery_satisfaction = delivery_satisfaction[delivery_satisfaction['delivery_category'] != 'Unknown']
-    
-    # Order categories properly
-    category_order = ['1-3 days', '4-7 days', '8+ days']
-    delivery_satisfaction['delivery_category'] = pd.Categorical(
-        delivery_satisfaction['delivery_category'], 
-        categories=category_order, 
-        ordered=True
-    )
-    delivery_satisfaction = delivery_satisfaction.sort_values('delivery_category')
-    
-    fig = go.Figure(data=[
-        go.Bar(
-            x=delivery_satisfaction['delivery_category'],
-            y=delivery_satisfaction['review_score'],
-            marker=dict(color='#1f77b4'),
-            text=[f'{x:.2f}' for x in delivery_satisfaction['review_score']],
-            textposition='outside',
-        )
-    ])
-    
-    fig.update_layout(
-        title="Customer Satisfaction vs Delivery Time",
-        xaxis_title="Delivery Time",
-        yaxis_title="Average Review Score",
-        plot_bgcolor='white',
-        xaxis=dict(showgrid=False),
-        yaxis=dict(showgrid=True, gridcolor='#f0f0f0', range=[0, 5]),
-        height=350,
-        margin=dict(t=50, b=50, l=50, r=50)
-    )
-    
-    return fig
-
-
-def main():
-    """Main dashboard function"""
-    
-    # Load data
-    loader, processed_data = load_dashboard_data()
-    
-    if loader is None:
-        st.error("Failed to load data. Please check your data files.")
-        return
-    
-    # Header with title and date filters
-    col1, col2, col3 = st.columns([2, 1, 1])
-    
-    with col1:
-        st.title("📊 E-commerce Analytics Dashboard")
-    
-    with col2:
-        # Get available years from data
-        orders_data = processed_data['orders']
-        available_years = sorted(orders_data['purchase_year'].unique(), reverse=True)
-        
-        # Set default year to 2023 if available, otherwise use the first year
-        default_year_index = 0
-        if 2023 in available_years:
-            default_year_index = available_years.index(2023)
-        
-        selected_year = st.selectbox(
-            "Select Year",
-            options=available_years,
-            index=default_year_index,
-            key="year_filter"
-        )
-    
-    with col3:
-        # Month filter
-        month_options = ['All Months'] + [f'Month {i}' for i in range(1, 13)]
-        selected_month_display = st.selectbox(
-            "Select Month",
-            options=month_options,
-            index=0,
-            key="month_filter"
+        fig_revenue.update_layout(
+            height=420,
+            xaxis_title="Month",
+            yaxis_title="Revenue (USD)",
+            showlegend=True,
+            hovermode='x unified'
         )
         
-        # Convert display to actual month number
-        selected_month = None if selected_month_display == 'All Months' else int(selected_month_display.split(' ')[1])
-    
-    # Create datasets based on selected year and month
-    current_data = loader.create_sales_dataset(
-        year_filter=selected_year,
-        month_filter=selected_month,
-        status_filter='delivered'
-    )
-    
-    previous_year = selected_year - 1
-    previous_data = None
-    if previous_year in available_years:
-        previous_data = loader.create_sales_dataset(
-            year_filter=previous_year,
-            month_filter=selected_month,
-            status_filter='delivered'
+        fig_revenue.update_xaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+        fig_revenue.update_yaxes(
+            showgrid=True, 
+            gridwidth=1, 
+            gridcolor='lightgray',
+            tickformat='$,.0f'
         )
+        
+        # Format Y-axis to show $300K instead of $300,000
+        def format_currency_axis(fig):
+            fig.update_yaxis(
+                tickvals=fig.layout.yaxis.tickvals,
+                ticktext=[f'${val/1000:.0f}K' if val >= 1000 else f'${val:.0f}' 
+                         for val in fig.layout.yaxis.tickvals] if fig.layout.yaxis.tickvals else None
+            )
+        
+        # Apply custom formatting
+        fig_revenue.update_layout(
+            yaxis=dict(
+                tickmode='linear',
+                dtick=50000,
+                tickformat='.0f',
+                tickprefix='$',
+                ticksuffix='',
+            )
+        )
+        
+        # Override with custom formatter
+        max_val = max(current_monthly['price'].max(), previous_monthly['price'].max())
+        tick_interval = max_val // 6
+        tick_vals = [i * tick_interval for i in range(7)]
+        tick_texts = [f'${val/1000:.0f}K' if val >= 1000 else f'${val:.0f}' for val in tick_vals]
+        
+        fig_revenue.update_yaxes(
+            tickvals=tick_vals,
+            ticktext=tick_texts
+        )
+        
+        st.plotly_chart(fig_revenue, use_container_width=True)
     
-    # Calculate metrics
-    total_revenue = current_data['price'].sum()
-    total_orders = current_data['order_id'].nunique()
-    avg_order_value = current_data.groupby('order_id')['price'].sum().mean()
+    with chart_col2:
+        # Top 10 Categories Bar Chart
+        st.subheader("Top 10 Product Categories")
+        
+        # Filter products data for selected date range
+        category_performance = calculate_product_category_performance(analysis_data, data['products'], analysis_year)
+        top_10_categories = category_performance.head(10)
+        
+        # Create blue gradient colors
+        max_val = top_10_categories['price'].max()
+        colors = [f'rgba(46, 134, 193, {0.3 + 0.7 * (val/max_val)})' for val in top_10_categories['price']]
+        
+        fig_categories = go.Figure(data=[
+            go.Bar(
+                y=top_10_categories['product_category_name'][::-1],  # Reverse for descending order
+                x=top_10_categories['price'][::-1],
+                orientation='h',
+                marker_color=colors[::-1],
+                text=[format_number(val) for val in top_10_categories['price'][::-1]],
+                textposition='outside'
+            )
+        ])
+        
+        fig_categories.update_layout(
+            height=420,
+            xaxis_title="Revenue (USD)",
+            yaxis_title="Product Category",
+            showlegend=False
+        )
+        
+        fig_categories.update_xaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+        
+        # Format X-axis to show $300K and $2M format
+        max_cat_val = top_10_categories['price'].max()
+        tick_interval = max_cat_val // 5
+        tick_vals = [i * tick_interval for i in range(6)]
+        tick_texts = [format_number(val) for val in tick_vals]
+        
+        fig_categories.update_xaxes(
+            tickvals=tick_vals,
+            ticktext=tick_texts
+        )
+        
+        st.plotly_chart(fig_categories, use_container_width=True)
     
-    # Calculate previous year metrics for trends
-    prev_revenue = previous_data['price'].sum() if previous_data is not None else 0
-    prev_orders = previous_data['order_id'].nunique() if previous_data is not None else 0
-    prev_aov = previous_data.groupby('order_id')['price'].sum().mean() if previous_data is not None else 0
+    # Second row of charts
+    chart_col3, chart_col4 = st.columns(2)
     
-    # Monthly growth calculation
-    monthly_data = current_data.groupby('purchase_month')['price'].sum()
-    monthly_growth = monthly_data.pct_change().mean() * 100 if len(monthly_data) > 1 else 0
+    with chart_col3:
+        # Revenue by State Choropleth Map
+        st.subheader("Revenue by State")
+        
+        # Filter geographic data for selected date range
+        geographic_performance = calculate_geographic_performance(
+            analysis_data, data['orders'], data['customers'], analysis_year
+        )
+        
+        fig_map = px.choropleth(
+            geographic_performance,
+            locations='customer_state',
+            color='price',
+            locationmode='USA-states',
+            scope='usa',
+            color_continuous_scale='Blues',
+            labels={'price': 'Revenue (USD)', 'customer_state': 'State'}
+        )
+        
+        fig_map.update_layout(
+            height=420,
+            geo=dict(
+                showframe=False,
+                showcoastlines=True,
+                projection_type='albers usa'
+            )
+        )
+        
+        st.plotly_chart(fig_map, use_container_width=True)
     
-    # KPI Row - 4 cards
-    st.markdown("### Key Performance Indicators")
-    
-    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
-    
-    with kpi1:
-        trend_html = format_trend(total_revenue, prev_revenue)
-        st.markdown(f"""
-        <div class="metric-card">
-            <p class="metric-label">Total Revenue</p>
-            <p class="metric-value">{format_currency(total_revenue)}</p>
-            <p class="metric-trend">{trend_html}</p>
-        </div>
-        """, unsafe_allow_html=True)
-    
-    with kpi2:
-        color_class = "trend-positive" if monthly_growth > 0 else "trend-negative"
-        arrow = "↗" if monthly_growth > 0 else "↘"
-        st.markdown(f"""
-        <div class="metric-card">
-            <p class="metric-label">Monthly Growth</p>
-            <p class="metric-value">{monthly_growth:.2f}%</p>
-            <p class="metric-trend"><span class="{color_class}">{arrow}</span></p>
-        </div>
-        """, unsafe_allow_html=True)
-    
-    with kpi3:
-        trend_html = format_trend(avg_order_value, prev_aov)
-        st.markdown(f"""
-        <div class="metric-card">
-            <p class="metric-label">Average Order Value</p>
-            <p class="metric-value">{format_currency(avg_order_value)}</p>
-            <p class="metric-trend">{trend_html}</p>
-        </div>
-        """, unsafe_allow_html=True)
-    
-    with kpi4:
-        trend_html = format_trend(total_orders, prev_orders)
-        st.markdown(f"""
-        <div class="metric-card">
-            <p class="metric-label">Total Orders</p>
-            <p class="metric-value">{total_orders:,}</p>
-            <p class="metric-trend">{trend_html}</p>
-        </div>
-        """, unsafe_allow_html=True)
+    with chart_col4:
+        # Satisfaction vs Delivery Time
+        st.subheader("Customer Satisfaction by Delivery Speed")
+        
+        # Filter satisfaction data for selected date range
+        satisfaction_metrics = calculate_customer_satisfaction_metrics(analysis_data, data['reviews'], analysis_year)
+        delivery_satisfaction = satisfaction_metrics['delivery_satisfaction_by_speed']
+        
+        categories = list(delivery_satisfaction.keys())
+        scores = list(delivery_satisfaction.values())
+        
+        fig_satisfaction = go.Figure(data=[
+            go.Bar(
+                x=categories,
+                y=scores,
+                marker_color='#3498DB',
+                text=[f'{score:.2f}' for score in scores],
+                textposition='outside'
+            )
+        ])
+        
+        fig_satisfaction.update_layout(
+            height=420,
+            xaxis_title="Delivery Time Category",
+            yaxis_title="Average Review Score",
+            yaxis=dict(range=[3.8, 4.3]),
+            showlegend=False
+        )
+        
+        fig_satisfaction.update_yaxes(showgrid=True, gridwidth=1, gridcolor='lightgray')
+        
+        st.plotly_chart(fig_satisfaction, use_container_width=True)
     
     st.markdown("<br>", unsafe_allow_html=True)
     
-    # Charts Grid - 2x2 layout
-    st.markdown("### Performance Analytics")
-    
-    chart_row1_col1, chart_row1_col2 = st.columns(2)
-    chart_row2_col1, chart_row2_col2 = st.columns(2)
-    
-    with chart_row1_col1:
-        revenue_fig = create_revenue_trend_chart(current_data, previous_data, selected_year, previous_year)
-        st.plotly_chart(revenue_fig, use_container_width=True)
-    
-    with chart_row1_col2:
-        category_fig = create_category_chart(current_data)
-        st.plotly_chart(category_fig, use_container_width=True)
-    
-    with chart_row2_col1:
-        map_fig = create_state_map(current_data)
-        st.plotly_chart(map_fig, use_container_width=True)
-    
-    with chart_row2_col2:
-        satisfaction_fig = create_satisfaction_delivery_chart(current_data)
-        st.plotly_chart(satisfaction_fig, use_container_width=True)
-    
-    st.markdown("<br>", unsafe_allow_html=True)
-    
-    # Bottom Row - 2 cards
-    st.markdown("### Customer Experience Metrics")
+    # Bottom Row Cards
+    st.markdown("### Additional Metrics")
     
     bottom_col1, bottom_col2 = st.columns(2)
     
     with bottom_col1:
-        # Average delivery time
-        if 'delivery_days' in current_data.columns:
-            avg_delivery = current_data['delivery_days'].mean()
-            prev_delivery = previous_data['delivery_days'].mean() if previous_data is not None else 0
-            delivery_trend = format_trend(avg_delivery, prev_delivery)
-            
-            st.markdown(f"""
-            <div class="bottom-card">
-                <p class="metric-label">Average Delivery Time</p>
-                <p class="metric-value">{avg_delivery:.1f} days</p>
-                <p class="metric-trend">{delivery_trend}</p>
-            </div>
-            """, unsafe_allow_html=True)
-        else:
-            st.markdown("""
-            <div class="bottom-card">
-                <p class="metric-label">Average Delivery Time</p>
-                <p class="metric-value">N/A</p>
-                <p class="metric-trend">Data not available</p>
-            </div>
-            """, unsafe_allow_html=True)
+        # Average Delivery Time Card
+        current_delivery = satisfaction_metrics['avg_delivery_time_days']
+        
+        # Calculate previous period delivery time for trend
+        prev_satisfaction = calculate_customer_satisfaction_metrics(comparison_data, data['reviews'], comparison_year)
+        previous_delivery = prev_satisfaction['avg_delivery_time_days']
+        
+        delivery_trend, delivery_color = create_trend_indicator(current_delivery, previous_delivery)
+        
+        st.markdown(f"""
+        <div class="bottom-card">
+            <div class="metric-label">Average Delivery Time</div>
+            <div class="metric-value">{current_delivery:.1f} days</div>
+            <div style="color: {delivery_color}; font-size: 0.9rem;">{delivery_trend}</div>
+        </div>
+        """, unsafe_allow_html=True)
     
     with bottom_col2:
-        # Review score
-        if 'review_score' in current_data.columns:
-            avg_review = current_data['review_score'].mean()
-            stars = "★" * int(round(avg_review))
-            
-            st.markdown(f"""
-            <div class="bottom-card">
-                <p class="metric-label">Average Review Score</p>
-                <p class="metric-value">{avg_review:.1f}/5.0</p>
-                <p class="stars">{stars}</p>
-            </div>
-            """, unsafe_allow_html=True)
-        else:
-            st.markdown("""
-            <div class="bottom-card">
-                <p class="metric-label">Average Review Score</p>
-                <p class="metric-value">N/A</p>
-                <p class="metric-trend">Data not available</p>
-            </div>
-            """, unsafe_allow_html=True)
-
+        # Review Score Card
+        avg_review = satisfaction_metrics['avg_review_score']
+        stars = "★" * int(round(avg_review))
+        
+        st.markdown(f"""
+        <div class="bottom-card">
+            <div class="metric-label">Average Review Score</div>
+            <div class="metric-value">{avg_review:.2f}/5.0</div>
+            <div style="color: #f39c12; font-size: 1.2rem;">{stars}</div>
+        </div>
+        """, unsafe_allow_html=True)
 
 if __name__ == "__main__":
     main()
